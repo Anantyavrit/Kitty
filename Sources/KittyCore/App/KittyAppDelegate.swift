@@ -182,10 +182,7 @@ public final class KittyAppDelegate: NSObject, NSApplicationDelegate, KittyMenuA
             engine?.recordTypingActivity()
         }
         if preferences.typingReactionsEnabled && !safeStartController.isSafeStartActive {
-            if !typingMon.start(requestPermissionIfNeeded: false) {
-                preferences.typingReactionsEnabled = false
-                preferencesStore.save(preferences)
-            }
+            _ = typingMon.start(requestPermissionIfNeeded: false)
         }
         self.typingMonitor = typingMon
 
@@ -259,6 +256,16 @@ public final class KittyAppDelegate: NSObject, NSApplicationDelegate, KittyMenuA
         if !preferences.hasAskedLaunchAtLoginSetup {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.presentFirstRunLaunchAtLoginChoice()
+            }
+        }
+    }
+
+    public func applicationDidBecomeActive(_ notification: Notification) {
+        if preferences.typingReactionsEnabled,
+           !(typingMonitor?.isRunning ?? false),
+           !safeStartController.isSafeStartActive {
+            if typingMonitor?.start(requestPermissionIfNeeded: false) == true {
+                statusItemController?.refresh()
             }
         }
     }
@@ -614,19 +621,25 @@ public final class KittyAppDelegate: NSObject, NSApplicationDelegate, KittyMenuA
     private func setTypingReactionsEnabled(_ enabled: Bool) {
         guard let typingMonitor else { return }
         if enabled {
-            if typingMonitor.start(requestPermissionIfNeeded: true) {
-                preferences.typingReactionsEnabled = true
-            } else {
-                preferences.typingReactionsEnabled = false
-                if let diag = typingMonitor.lastDiagnosticMessage {
-                    showLocalErrorAlert(title: "Typing Reactions Disabled", message: diag)
+            preferences.typingReactionsEnabled = true
+            preferencesStore.save(preferences)
+            if !typingMonitor.start(requestPermissionIfNeeded: true) {
+                let alert = NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText = "Input Monitoring Permission Needed"
+                alert.informativeText = (typingMonitor.lastDiagnosticMessage ?? "Enable Kitty in System Settings → Privacy & Security → Input Monitoring.") + "\n\nTyping Reactions will stay enabled and start automatically as soon as permission is granted."
+                alert.addButton(withTitle: "Open Input Monitoring Settings…")
+                alert.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn {
+                    permissionCoordinator.openSystemSettingsInputMonitoring()
                 }
             }
         } else {
             typingMonitor.stop()
             preferences.typingReactionsEnabled = false
+            preferencesStore.save(preferences)
         }
-        preferencesStore.save(preferences)
         statusItemController?.refresh()
     }
 

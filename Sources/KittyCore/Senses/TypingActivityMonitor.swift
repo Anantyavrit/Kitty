@@ -53,11 +53,20 @@ public final class TypingActivityMonitor {
             options: .listenOnly,
             eventsOfInterest: mask,
             callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
-                guard type == .keyDown, let refcon else {
+                guard let refcon else {
+                    return Unmanaged.passUnretained(event)
+                }
+                let monitor = Unmanaged<TypingActivityMonitor>.fromOpaque(refcon).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    Task { @MainActor [weak monitor] in
+                        monitor?.reenableTapIfRunning()
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+                guard type == .keyDown else {
                     return Unmanaged.passUnretained(event)
                 }
                 // Intentionally ignore keyCode/characters and discard event identity immediately.
-                let monitor = Unmanaged<TypingActivityMonitor>.fromOpaque(refcon).takeUnretainedValue()
                 Task { @MainActor [weak monitor] in
                     monitor?.emitThrottledTypingSignal()
                 }
@@ -95,6 +104,11 @@ public final class TypingActivityMonitor {
 
     public var hasActiveEventTap: Bool {
         eventTap != nil
+    }
+
+    private func reenableTapIfRunning() {
+        guard isRunning, let tap = eventTap else { return }
+        CGEvent.tapEnable(tap: tap, enable: true)
     }
 
     private func emitThrottledTypingSignal() {

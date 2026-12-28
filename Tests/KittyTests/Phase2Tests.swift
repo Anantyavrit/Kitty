@@ -227,17 +227,20 @@ struct Phase2AutonomousMoodTests {
         )
         let petCenter = CGPoint(x: 200, y: 200)
 
-        // Moderate distance (150pt) -> walk.
+        // Moderate distance (150pt) -> walk with chasing toy mouse.
         var snap = engine.tick(petCenter: petCenter, cursorLocation: CGPoint(x: 350, y: 200))
         #expect(snap.state == .walk)
+        #expect(snap.effects.contains(.toyMouse))
 
-        // Very far distance (500pt) -> chase to catch up.
+        // Very far distance (500pt) -> chase to catch up with toy mouse.
         snap = engine.tick(petCenter: petCenter, cursorLocation: CGPoint(x: 700, y: 200))
         #expect(snap.state == .chase)
+        #expect(snap.effects.contains(.toyMouse))
 
-        // Arrives beside cursor (< 64pt) -> brief happy, then idle.
+        // Arrives beside cursor (< 64pt) -> brief happy, then idle (toy mouse disappears).
         snap = engine.tick(petCenter: petCenter, cursorLocation: CGPoint(x: 250, y: 200))
         #expect(snap.state == .happy)
+        #expect(!snap.effects.contains(.toyMouse))
         clock.advance(by: 1.5)
         snap = engine.tick(petCenter: petCenter, cursorLocation: CGPoint(x: 250, y: 200))
         #expect(snap.state == .idle)

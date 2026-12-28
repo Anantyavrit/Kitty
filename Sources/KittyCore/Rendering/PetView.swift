@@ -15,6 +15,15 @@ public struct PetView: View {
             // Base sprite layer + mood overlays + continuous 30Hz micro-expressions
             baseSpriteLayer(size: size, effects: effects)
 
+            if effects.hasToyMouseOverlay {
+                ToyMouseOverlay(
+                    size: size,
+                    facingRight: animator.facingRight,
+                    t: effects.elapsedTime
+                )
+                .allowsHitTesting(false)
+            }
+
             // Reusable particle effects layer
             particleLayer(size: size, effects: effects)
                 .allowsHitTesting(false)
@@ -375,6 +384,62 @@ private struct HeadphonesOverlay: View {
     }
 }
 
+private struct ToyMouseOverlay: View {
+    let size: CGSize
+    let facingRight: Bool
+    let t: TimeInterval
+
+    var body: some View {
+        let mW = max(16.0, size.width * 0.16)
+        let mH = max(10.0, mW * 0.58)
+        let scurryY = -abs(sin(t * 16.0)) * 2.8
+        let scurryX = sin(t * 11.0) * 2.2
+        let tailWag = sin(t * 20.0) * 3.0
+
+        ZStack {
+            // Curly pink tail trailing behind the mouse
+            Path { path in
+                path.move(to: CGPoint(x: mW * 0.05, y: mH * 0.58))
+                path.addQuadCurve(
+                    to: CGPoint(x: -mW * 0.52, y: mH * 0.25 + tailWag),
+                    control: CGPoint(x: -mW * 0.28, y: mH * 0.92 - tailWag * 0.5)
+                )
+            }
+            .stroke(Color(red: 0.94, green: 0.58, blue: 0.68), style: StrokeStyle(lineWidth: max(1.4, mH * 0.14), lineCap: .round))
+            .frame(width: mW, height: mH)
+
+            // Mouse body
+            Capsule()
+                .fill(Color(red: 0.68, green: 0.70, blue: 0.75))
+                .overlay(Capsule().stroke(Color(red: 0.32, green: 0.34, blue: 0.40), lineWidth: 1))
+                .frame(width: mW, height: mH)
+
+            // Round ear with pink inner
+            Circle()
+                .fill(Color(red: 0.72, green: 0.74, blue: 0.78))
+                .overlay(Circle().fill(Color(red: 0.96, green: 0.68, blue: 0.76)).padding(mH * 0.10))
+                .frame(width: mH * 0.55, height: mH * 0.55)
+                .offset(x: mW * 0.10, y: -mH * 0.38)
+
+            // Eye + tiny pink nose
+            Circle()
+                .fill(Color.black)
+                .frame(width: max(2, mH * 0.18), height: max(2, mH * 0.18))
+                .offset(x: mW * 0.25, y: -mH * 0.10)
+
+            Circle()
+                .fill(Color(red: 0.96, green: 0.45, blue: 0.58))
+                .frame(width: max(2.4, mH * 0.24), height: max(2.4, mH * 0.24))
+                .offset(x: mW * 0.48, y: 0)
+        }
+        .scaleEffect(x: facingRight ? 1 : -1, y: 1)
+        .position(
+            x: (facingRight ? size.width * 0.87 : size.width * 0.13) + scurryX,
+            y: size.height * 0.86 + scurryY
+        )
+    }
+}
+
 private struct ParticleGlyphView: View {
     let particle: EffectParticle
     let frameSize: CGSize
@@ -458,7 +523,7 @@ private struct ParticleGlyphView: View {
                     .font(.system(size: baseSize * 1.05))
                     .foregroundStyle(swiftUIColor)
 
-            case .groundShake, .redOutline, .closedEyes, .headphones, .rhythmicBob:
+            case .groundShake, .redOutline, .closedEyes, .headphones, .rhythmicBob, .toyMouse:
                 EmptyView()
             }
         }

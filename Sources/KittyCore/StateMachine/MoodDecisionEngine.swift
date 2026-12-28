@@ -382,7 +382,7 @@ public final class MoodDecisionEngine {
                     canBeInterrupted: true,
                     soundEffect: nil,
                     movementTarget: .cursor,
-                    effects: shouldChase ? [.dust, .speedLines] : [.dust],
+                    effects: shouldChase ? [.dust, .speedLines, .toyMouse] : [.dust, .toyMouse],
                     createdAt: now,
                     expiresAt: nil
                 )
@@ -397,7 +397,7 @@ public final class MoodDecisionEngine {
                 canBeInterrupted: true,
                 soundEffect: nil,
                 movementTarget: .cursor,
-                effects: shouldChase ? [.dust, .speedLines] : [.dust],
+                effects: shouldChase ? [.dust, .speedLines, .toyMouse] : [.dust, .toyMouse],
                 createdAt: now,
                 expiresAt: nil
             )

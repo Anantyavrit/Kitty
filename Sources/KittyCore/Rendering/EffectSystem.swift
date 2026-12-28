@@ -21,6 +21,7 @@ public enum EffectKind: String, CaseIterable, Codable, Sendable {
     case closedEyes
     case headphones
     case rhythmicBob
+    case toyMouse
 }
 
 public struct EffectColor: Sendable, Equatable {
@@ -120,6 +121,7 @@ public final class EffectSystem {
     public private(set) var hasClosedEyesOverlay: Bool = false
     public private(set) var hasHeadphonesOverlay: Bool = false
     public private(set) var hasRhythmicBob: Bool = false
+    public private(set) var hasToyMouseOverlay: Bool = false
 
     @ObservationIgnored
     private var spawnAccumulators: [EffectKind: TimeInterval] = [:]
@@ -134,6 +136,7 @@ public final class EffectSystem {
         hasClosedEyesOverlay = effects.contains { $0.kind == .closedEyes }
         hasHeadphonesOverlay = effects.contains { $0.kind == .headphones }
         hasRhythmicBob = effects.contains { $0.kind == .rhythmicBob }
+        hasToyMouseOverlay = effects.contains { $0.kind == .toyMouse }
 
         let activeKinds = Set(effects.map(\.kind))
         particles.removeAll { !activeKinds.contains($0.kind) }
@@ -205,6 +208,7 @@ public final class EffectSystem {
         hasClosedEyesOverlay = false
         hasHeadphonesOverlay = false
         hasRhythmicBob = false
+        hasToyMouseOverlay = false
     }
 
     public nonisolated static func defaultAnchor(for kind: EffectKind) -> CGPoint {
@@ -224,6 +228,8 @@ public final class EffectSystem {
         case .rainCloud: return CGPoint(x: 0.50, y: 0.08)
         case .redOutline, .closedEyes, .headphones, .rhythmicBob:
             return CGPoint(x: 0.50, y: 0.50)
+        case .toyMouse:
+            return CGPoint(x: 0.88, y: 0.84)
         }
     }
 
@@ -262,14 +268,14 @@ public final class EffectSystem {
             return EffectDescriptor(kind: kind, anchorNormalized: anchor, frameRate: 4, colorTint: .rainSlate)
         case .redOutline:
             return EffectDescriptor(kind: kind, anchorNormalized: anchor, opacity: 0.65, colorTint: .angryRed)
-        case .closedEyes, .headphones, .rhythmicBob:
+        case .closedEyes, .headphones, .rhythmicBob, .toyMouse:
             return EffectDescriptor(kind: kind, anchorNormalized: anchor)
         }
     }
 
     private func isParticleEffect(_ kind: EffectKind) -> Bool {
         switch kind {
-        case .redOutline, .closedEyes, .headphones, .rhythmicBob, .groundShake:
+        case .redOutline, .closedEyes, .headphones, .rhythmicBob, .groundShake, .toyMouse:
             return false
         default:
             return true
