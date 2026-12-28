@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 2,
+  "name": "Classic Kitty (Built-in)",
+  "author": "Kitty",
+  "frameWidth": 32,
+  "frameHeight": 32,
+  "fps": 7,
+  "filter": "nearest",
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frameCount": 6
+    },
+    "walk": {
+      "file": "walk.png",
+      "frameCount": 6,
+      "effects": [
+        "dust"
+      ]
+    },
+    "chase": {
+      "file": "chase.png",
+      "frameCount": 8,
+      "effects": [
+        "dust",
+        "speedLines"
+      ]
+    },
+    "jump": {
+      "file": "jump.png",
+      "frameCount": 8,
+      "effects": [
+        "dust",
+        "motionTrail"
+      ]
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frameCount": 6,
+      "effects": [
+        "zzz"
+      ]
+    },
+    "work": {
+      "file": "work.png",
+      "frameCount": 6
+    },
+    "dance": {
+      "file": "dance.png",
+      "frameCount": 8,
+      "effects": [
+        "musicNotes"
+      ]
+    },
+    "happy": {
+      "file": "happy.png",
+      "frameCount": 6,
+      "effects": [
+        "hearts",
+        "sparkles"
+      ]
+    },
+    "angry": {
+      "file": "angry.png",
+      "frameCount": 6,
+      "effects": [
+        "steam",
+        "redOutline",
+        "groundShake"
+      ]
+    },
+    "alert": {
+      "file": "alert.png",
+      "frameCount": 4,
+      "effects": [
+        "alertSymbol"
+      ]
+    }
+  },
+  "effectAnchors": {
+    "dust": {
+      "x": 8,
+      "y": 27
+    },
+    "speedLines": {
+      "x": 4,
+      "y": 16
+    },
+    "zzz": {
+      "x": 23,
+      "y": 6
+    },
+    "steam": {
+      "x": 16,
+      "y": 4
+    },
+    "hearts": {
+      "x": 22,
+      "y": 6
+    },
+    "sparkles": {
+      "x": 16,
+      "y": 5
+    },
+    "alertSymbol": {
+      "x": 16,
+      "y": 3
+    },
+    "musicNotes": {
+      "x": 24,
+      "y": 6
+    }
+  }
+}
