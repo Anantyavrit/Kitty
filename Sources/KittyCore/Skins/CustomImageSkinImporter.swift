@@ -1,7 +1,9 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
 
 public enum CustomImageImportError: LocalizedError, Equatable, Sendable {
     case unreadableImage(String)
@@ -34,8 +36,11 @@ public final class CustomImageSkinImporter: Sendable {
     ) throws -> SkinDescriptor {
         try skinLoader.ensureUserSkinsDirectoryExists()
 
-        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
-              let rawImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
+            throw CustomImageImportError.unreadableImage(imageURL.lastPathComponent)
+        }
+        let frameCountInSource = max(1, CGImageSourceGetCount(source))
+        guard let rawImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw CustomImageImportError.unreadableImage(imageURL.lastPathComponent)
         }
 
@@ -45,10 +50,28 @@ public final class CustomImageSkinImporter: Sendable {
             throw CustomImageImportError.imageTooSmall(width: srcW, height: srcH)
         }
 
-        let processedSprite = try prepareSpriteImage(
+        let preparedBase = try prepareSpriteImageAndCrop(
             from: rawImage,
             removeUniformBackground: removeUniformBackground
         )
+        let processedSprite = preparedBase.image
+
+        var animatedSourceSprites: [CGImage] = []
+        if frameCountInSource > 1 {
+            let maxFrames = min(12, frameCountInSource)
+            for idx in 0..<maxFrames {
+                if idx == 0 {
+                    animatedSourceSprites.append(processedSprite)
+                } else if let frameImg = CGImageSourceCreateImageAtIndex(source, idx, nil) {
+                    let cleaned = (try? prepareSpriteImageAndCrop(
+                        from: frameImg,
+                        removeUniformBackground: removeUniformBackground,
+                        forcedCropRect: preparedBase.cropRect
+                    ).image) ?? processedSprite
+                    animatedSourceSprites.append(cleaned)
+                }
+            }
+        }
 
         let spriteW = processedSprite.width
         let spriteH = processedSprite.height
@@ -80,143 +103,203 @@ public final class CustomImageSkinImporter: Sendable {
         let happySprite = applyFaceExpression(to: processedSprite, expression: .happyCrescentEyes)
         let angrySprite = applyFaceExpression(to: processedSprite, expression: .angryBrows)
         let workSprite = applyWorkDeskOverlay(to: processedSprite)
+        let workBlinkSprite = applyWorkDeskOverlay(to: sleepingSprite)
 
-        // 1. idle.png (6 frames: gentle breathing + subtle sway)
-        try writePNG(makeAnimatedStrip(
-            sprite: processedSprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        let baseParts = buildArticulatedParts(from: processedSprite)
+        let blinkParts = buildArticulatedParts(from: sleepingSprite)
+        let happyParts = buildArticulatedParts(from: happySprite)
+        let angryParts = buildArticulatedParts(from: angrySprite)
+        let workParts = buildArticulatedParts(from: workSprite)
+        let workBlinkParts = buildArticulatedParts(from: workBlinkSprite)
+
+        // 1. idle.png (8 frames: gentle breathing + natural head nod/tilt + blink + planted feet)
+        try writePNG(makeArticulatedStrip(
+            parts: baseParts,
+            blinkParts: blinkParts,
+            sourceFrames: animatedSourceSprites,
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.00, scaleY: 1.00, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: 2, scaleX: 0.99, scaleY: 1.02, angleDeg: -1.0),
-                FrameTransform(dx: 0, dy: 4, scaleX: 0.98, scaleY: 1.03, angleDeg: -1.5),
-                FrameTransform(dx: 0, dy: 2, scaleX: 1.00, scaleY: 1.01, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.03, scaleY: 0.97, angleDeg: 1.2),
-                FrameTransform(dx: 0, dy: 1, scaleX: 1.01, scaleY: 0.99, angleDeg: 0.6)
+                ArticulatedKeyframe(headDY: 0, headAngleDeg: 0.0, torsoScaleX: 1.00, torsoScaleY: 1.00),
+                ArticulatedKeyframe(headDY: 2, headAngleDeg: -1.8, torsoScaleX: 0.985, torsoScaleY: 1.025),
+                ArticulatedKeyframe(headDY: 3, headAngleDeg: -2.5, torsoScaleX: 0.98, torsoScaleY: 1.035),
+                ArticulatedKeyframe(headDY: 1, headAngleDeg: 0.5, torsoScaleX: 1.01, torsoScaleY: 0.99),
+                ArticulatedKeyframe(headDY: 0, headAngleDeg: 2.2, torsoScaleX: 1.025, torsoScaleY: 0.97, useBlinkEyes: true),
+                ArticulatedKeyframe(headDY: 0, headAngleDeg: 2.0, torsoScaleX: 1.02, torsoScaleY: 0.975, useBlinkEyes: true),
+                ArticulatedKeyframe(headDY: 2, headAngleDeg: 1.0, torsoScaleX: 1.00, torsoScaleY: 1.01),
+                ArticulatedKeyframe(headDY: 1, headAngleDeg: 0.0, torsoScaleX: 1.00, torsoScaleY: 1.00)
             ]
         ), to: targetDir.appendingPathComponent("idle.png", isDirectory: false))
 
-        // 2. walk.png (6 frames: crisp alternating step hop + forward tilt)
-        try writePNG(makeAnimatedStrip(
-            sprite: processedSprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 2. walk.png (6 frames: alternating left/right paw steps + torso bounce + head bob)
+        try writePNG(makeArticulatedStrip(
+            parts: baseParts,
+            blinkParts: blinkParts,
+            sourceFrames: animatedSourceSprites,
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: -2, dy: 0, scaleX: 1.03, scaleY: 0.97, angleDeg: -3.5),
-                FrameTransform(dx: -1, dy: 5, scaleX: 0.98, scaleY: 1.02, angleDeg: 1.0),
-                FrameTransform(dx: 1, dy: 7, scaleX: 0.97, scaleY: 1.03, angleDeg: 3.0),
-                FrameTransform(dx: 2, dy: 0, scaleX: 1.03, scaleY: 0.97, angleDeg: 3.5),
-                FrameTransform(dx: 1, dy: 5, scaleX: 0.98, scaleY: 1.02, angleDeg: -1.0),
-                FrameTransform(dx: -1, dy: 7, scaleX: 0.97, scaleY: 1.03, angleDeg: -3.0)
+                ArticulatedKeyframe(headDX: 1, headDY: 1, headAngleDeg: 2.5, torsoScaleX: 1.02, torsoScaleY: 0.98, leftFootDX: 5, leftFootDY: 7, rightFootDX: -3, rightFootDY: 0, wholeDY: 1),
+                ArticulatedKeyframe(headDX: 2, headDY: 5, headAngleDeg: 4.0, torsoScaleX: 0.98, torsoScaleY: 1.03, leftFootDX: 7, leftFootDY: 3, rightFootDX: -5, rightFootDY: 0, wholeDY: 5),
+                ArticulatedKeyframe(headDX: 1, headDY: 2, headAngleDeg: 1.0, torsoScaleX: 1.02, torsoScaleY: 0.98, leftFootDX: 2, leftFootDY: 0, rightFootDX: -1, rightFootDY: 3, wholeDY: 2),
+                ArticulatedKeyframe(headDX: 1, headDY: 1, headAngleDeg: -2.0, torsoScaleX: 1.02, torsoScaleY: 0.98, leftFootDX: -3, leftFootDY: 0, rightFootDX: 5, rightFootDY: 7, wholeDY: 1),
+                ArticulatedKeyframe(headDX: 2, headDY: 5, headAngleDeg: -3.5, torsoScaleX: 0.98, torsoScaleY: 1.03, leftFootDX: -5, leftFootDY: 0, rightFootDX: 7, rightFootDY: 3, wholeDY: 5),
+                ArticulatedKeyframe(headDX: 0, headDY: 2, headAngleDeg: 0.0, torsoScaleX: 1.01, torsoScaleY: 0.99, leftFootDX: -1, leftFootDY: 3, rightFootDX: 2, rightFootDY: 0, wholeDY: 2)
             ]
         ), to: targetDir.appendingPathComponent("walk.png", isDirectory: false))
 
-        // 3. chase.png (8 frames: crouched urgent dash + strong forward lean)
-        try writePNG(makeAnimatedStrip(
-            sprite: processedSprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 3. chase.png (8 frames: crouched forward lean + fast alternating strides)
+        try writePNG(makeArticulatedStrip(
+            parts: baseParts,
+            blinkParts: blinkParts,
+            sourceFrames: animatedSourceSprites,
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: -3, dy: 0, scaleX: 1.08, scaleY: 0.89, angleDeg: 6.0),
-                FrameTransform(dx: 0, dy: 7, scaleX: 1.04, scaleY: 0.93, angleDeg: 8.5),
-                FrameTransform(dx: 3, dy: 9, scaleX: 1.02, scaleY: 0.95, angleDeg: 9.5),
-                FrameTransform(dx: 2, dy: 2, scaleX: 1.07, scaleY: 0.90, angleDeg: 7.0),
-                FrameTransform(dx: -2, dy: 0, scaleX: 1.08, scaleY: 0.89, angleDeg: 6.0),
-                FrameTransform(dx: 1, dy: 8, scaleX: 1.03, scaleY: 0.94, angleDeg: 9.0),
-                FrameTransform(dx: 3, dy: 9, scaleX: 1.02, scaleY: 0.95, angleDeg: 9.5),
-                FrameTransform(dx: 0, dy: 2, scaleX: 1.07, scaleY: 0.90, angleDeg: 7.0)
+                ArticulatedKeyframe(headDX: 4, headDY: -1, headAngleDeg: 6.5, torsoScaleX: 1.07, torsoScaleY: 0.90, leftFootDX: 8, leftFootDY: 9, rightFootDX: -6, rightFootDY: 0, wholeDY: 0, wholeAngleDeg: 4.5),
+                ArticulatedKeyframe(headDX: 5, headDY: 5, headAngleDeg: 8.5, torsoScaleX: 1.04, torsoScaleY: 0.94, leftFootDX: 10, leftFootDY: 5, rightFootDX: -8, rightFootDY: 3, wholeDY: 7, wholeAngleDeg: 6.5),
+                ArticulatedKeyframe(headDX: 4, headDY: 7, headAngleDeg: 9.0, torsoScaleX: 1.02, torsoScaleY: 0.96, leftFootDX: 5, leftFootDY: 0, rightFootDX: 3, rightFootDY: 8, wholeDY: 8, wholeAngleDeg: 7.0),
+                ArticulatedKeyframe(headDX: 3, headDY: 0, headAngleDeg: 5.5, torsoScaleX: 1.08, torsoScaleY: 0.89, leftFootDX: -5, leftFootDY: 0, rightFootDX: 8, rightFootDY: 9, wholeDY: 1, wholeAngleDeg: 4.5),
+                ArticulatedKeyframe(headDX: 4, headDY: -1, headAngleDeg: 6.5, torsoScaleX: 1.07, torsoScaleY: 0.90, leftFootDX: -7, leftFootDY: 2, rightFootDX: 9, rightFootDY: 6, wholeDY: 0, wholeAngleDeg: 5.0),
+                ArticulatedKeyframe(headDX: 5, headDY: 6, headAngleDeg: 8.5, torsoScaleX: 1.03, torsoScaleY: 0.95, leftFootDX: 3, leftFootDY: 8, rightFootDX: -5, rightFootDY: 2, wholeDY: 7, wholeAngleDeg: 7.0),
+                ArticulatedKeyframe(headDX: 4, headDY: 7, headAngleDeg: 9.0, torsoScaleX: 1.02, torsoScaleY: 0.96, leftFootDX: 8, leftFootDY: 4, rightFootDX: -7, rightFootDY: 0, wholeDY: 8, wholeAngleDeg: 7.0),
+                ArticulatedKeyframe(headDX: 3, headDY: 1, headAngleDeg: 5.5, torsoScaleX: 1.07, torsoScaleY: 0.90, leftFootDX: 2, leftFootDY: 0, rightFootDX: 2, rightFootDY: 3, wholeDY: 1, wholeAngleDeg: 4.0)
             ]
         ), to: targetDir.appendingPathComponent("chase.png", isDirectory: false))
 
-        // 4. jump.png (8 frames: 2 anticipation crouch, 4 airborne leap, 2 landing squash)
-        try writePNG(makeAnimatedStrip(
-            sprite: processedSprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 4. jump.png (8 frames: crouch anticipation -> stretched airborne leap -> landing squash)
+        try writePNG(makeArticulatedStrip(
+            parts: baseParts,
+            blinkParts: blinkParts,
+            sourceFrames: animatedSourceSprites,
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: 0, dy: -2, scaleX: 1.08, scaleY: 0.88, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: -3, scaleX: 1.12, scaleY: 0.84, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: 10, scaleX: 0.93, scaleY: 1.08, angleDeg: -2.0),
-                FrameTransform(dx: 0, dy: 18, scaleX: 0.94, scaleY: 1.07, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: 18, scaleX: 0.96, scaleY: 1.05, angleDeg: 2.0),
-                FrameTransform(dx: 0, dy: 9, scaleX: 0.95, scaleY: 1.05, angleDeg: 1.0),
-                FrameTransform(dx: 0, dy: -2, scaleX: 1.10, scaleY: 0.87, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.02, scaleY: 0.98, angleDeg: 0.0)
+                ArticulatedKeyframe(headDY: -4, headAngleDeg: -2.0, torsoScaleX: 1.08, torsoScaleY: 0.88, leftFootDY: -2, rightFootDY: -2, wholeScaleX: 1.06, wholeScaleY: 0.90, wholeDY: -2),
+                ArticulatedKeyframe(headDY: -6, headAngleDeg: -3.5, torsoScaleX: 1.12, torsoScaleY: 0.84, leftFootDY: -3, rightFootDY: -3, wholeScaleX: 1.10, wholeScaleY: 0.86, wholeDY: -3),
+                ArticulatedKeyframe(headDY: 6, headAngleDeg: 3.0, torsoScaleX: 0.93, torsoScaleY: 1.08, leftFootDX: -3, leftFootDY: 4, rightFootDX: 3, rightFootDY: 6, wholeScaleX: 0.94, wholeScaleY: 1.07, wholeDY: 11),
+                ArticulatedKeyframe(headDY: 7, headAngleDeg: 1.0, torsoScaleX: 0.94, torsoScaleY: 1.07, leftFootDX: -4, leftFootDY: 5, rightFootDX: 4, rightFootDY: 5, wholeScaleX: 0.95, wholeScaleY: 1.06, wholeDY: 18),
+                ArticulatedKeyframe(headDY: 6, headAngleDeg: -2.0, torsoScaleX: 0.96, torsoScaleY: 1.05, leftFootDX: -3, leftFootDY: 3, rightFootDX: 3, rightFootDY: 4, wholeScaleX: 0.96, wholeScaleY: 1.05, wholeDY: 17),
+                ArticulatedKeyframe(headDY: 3, headAngleDeg: 2.0, torsoScaleX: 0.96, torsoScaleY: 1.04, leftFootDY: 1, rightFootDY: 2, wholeScaleX: 0.96, wholeScaleY: 1.04, wholeDY: 8),
+                ArticulatedKeyframe(headDY: -5, headAngleDeg: 0.0, torsoScaleX: 1.10, torsoScaleY: 0.87, leftFootDY: -2, rightFootDY: -2, wholeScaleX: 1.09, wholeScaleY: 0.88, wholeDY: -2),
+                ArticulatedKeyframe(headDY: 0, headAngleDeg: 0.0, torsoScaleX: 1.02, torsoScaleY: 0.98, wholeScaleX: 1.02, wholeScaleY: 0.98, wholeDY: 0)
             ]
         ), to: targetDir.appendingPathComponent("jump.png", isDirectory: false))
 
-        // 5. sleep.png (6 frames: closed eyes + lowered slow breathing)
-        try writePNG(makeAnimatedStrip(
-            sprite: sleepingSprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 5. sleep.png (6 frames: closed eyes + lowered chest breathing + subtle ear/head tilt)
+        try writePNG(makeArticulatedStrip(
+            parts: blinkParts,
+            blinkParts: blinkParts,
+            sourceFrames: [],
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: 0, dy: -2, scaleX: 1.03, scaleY: 0.94, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: -2, scaleX: 1.04, scaleY: 0.93, angleDeg: -0.6),
-                FrameTransform(dx: 0, dy: -1, scaleX: 1.02, scaleY: 0.95, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: -1, scaleX: 1.01, scaleY: 0.96, angleDeg: 0.6),
-                FrameTransform(dx: 0, dy: -2, scaleX: 1.02, scaleY: 0.95, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: -2, scaleX: 1.03, scaleY: 0.94, angleDeg: 0.0)
+                ArticulatedKeyframe(headDY: -4, headAngleDeg: -2.0, torsoScaleX: 1.03, torsoScaleY: 0.92, wholeDY: -2),
+                ArticulatedKeyframe(headDY: -3, headAngleDeg: -3.0, torsoScaleX: 1.05, torsoScaleY: 0.90, wholeDY: -2),
+                ArticulatedKeyframe(headDY: -2, headAngleDeg: -1.5, torsoScaleX: 1.02, torsoScaleY: 0.94, wholeDY: -1),
+                ArticulatedKeyframe(headDY: -2, headAngleDeg: 0.5, torsoScaleX: 1.00, torsoScaleY: 0.95, wholeDY: -1),
+                ArticulatedKeyframe(headDY: -3, headAngleDeg: -1.0, torsoScaleX: 1.02, torsoScaleY: 0.93, wholeDY: -2),
+                ArticulatedKeyframe(headDY: -4, headAngleDeg: -2.0, torsoScaleX: 1.03, torsoScaleY: 0.92, wholeDY: -2)
             ]
         ), to: targetDir.appendingPathComponent("sleep.png", isDirectory: false))
 
-        // 6. work.png (6 frames: desk/laptop prop + focused typing rhythm)
-        try writePNG(makeAnimatedStrip(
-            sprite: workSprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 6. work.png (6 frames: desk/laptop prop + focused head nod + alternating paw taps + blink)
+        try writePNG(makeArticulatedStrip(
+            parts: workParts,
+            blinkParts: workBlinkParts,
+            sourceFrames: [],
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.00, scaleY: 1.00, angleDeg: 1.0),
-                FrameTransform(dx: 0, dy: 2, scaleX: 1.01, scaleY: 0.99, angleDeg: 1.5),
-                FrameTransform(dx: 1, dy: 0, scaleX: 1.00, scaleY: 1.00, angleDeg: 0.5),
-                FrameTransform(dx: 0, dy: 2, scaleX: 1.01, scaleY: 0.99, angleDeg: 1.5),
-                FrameTransform(dx: -1, dy: 0, scaleX: 1.00, scaleY: 1.00, angleDeg: -0.5),
-                FrameTransform(dx: 0, dy: 1, scaleX: 1.01, scaleY: 0.99, angleDeg: 1.0)
+                ArticulatedKeyframe(headDY: 0, headAngleDeg: 2.0, torsoScaleX: 1.00, torsoScaleY: 1.00, leftFootDY: 3, rightFootDY: 0),
+                ArticulatedKeyframe(headDY: 2, headAngleDeg: 3.5, torsoScaleX: 1.01, torsoScaleY: 0.99, leftFootDY: 0, rightFootDY: 3),
+                ArticulatedKeyframe(headDX: 1, headDY: 0, headAngleDeg: 1.0, torsoScaleX: 1.00, torsoScaleY: 1.00, leftFootDY: 3, rightFootDY: 0),
+                ArticulatedKeyframe(headDY: 2, headAngleDeg: 3.0, torsoScaleX: 1.01, torsoScaleY: 0.99, leftFootDY: 0, rightFootDY: 3, useBlinkEyes: true),
+                ArticulatedKeyframe(headDX: -1, headDY: 0, headAngleDeg: -1.0, torsoScaleX: 1.00, torsoScaleY: 1.00, leftFootDY: 3, rightFootDY: 0),
+                ArticulatedKeyframe(headDY: 1, headAngleDeg: 2.0, torsoScaleX: 1.01, torsoScaleY: 0.99, leftFootDY: 0, rightFootDY: 2)
             ]
         ), to: targetDir.appendingPathComponent("work.png", isDirectory: false))
 
-        // 7. dance.png (8 frames: energetic rhythmic groove)
-        try writePNG(makeAnimatedStrip(
-            sprite: happySprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 7. dance.png (8 frames: happy eyes + rhythmic head sway + bouncing torso + alternating foot taps)
+        try writePNG(makeArticulatedStrip(
+            parts: happyParts,
+            blinkParts: blinkParts,
+            sourceFrames: [],
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: -5, dy: 5, scaleX: 0.97, scaleY: 1.04, angleDeg: -7.0),
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.05, scaleY: 0.95, angleDeg: 0.0),
-                FrameTransform(dx: 5, dy: 5, scaleX: 0.97, scaleY: 1.04, angleDeg: 7.0),
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.05, scaleY: 0.95, angleDeg: 0.0),
-                FrameTransform(dx: -4, dy: 7, scaleX: 0.96, scaleY: 1.05, angleDeg: -6.0),
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.04, scaleY: 0.96, angleDeg: 0.0),
-                FrameTransform(dx: 4, dy: 7, scaleX: 0.96, scaleY: 1.05, angleDeg: 6.0),
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.04, scaleY: 0.96, angleDeg: 0.0)
+                ArticulatedKeyframe(headDX: -5, headDY: 4, headAngleDeg: -9.5, torsoDX: -3, torsoScaleX: 0.97, torsoScaleY: 1.04, leftFootDY: 6, rightFootDY: 0, wholeDY: 4, wholeAngleDeg: -3.5),
+                ArticulatedKeyframe(headDX: 0, headDY: -1, headAngleDeg: 0.0, torsoDX: 0, torsoScaleX: 1.05, torsoScaleY: 0.94, leftFootDY: 0, rightFootDY: 0, wholeDY: 0, wholeAngleDeg: 0.0),
+                ArticulatedKeyframe(headDX: 5, headDY: 4, headAngleDeg: 9.5, torsoDX: 3, torsoScaleX: 0.97, torsoScaleY: 1.04, leftFootDY: 0, rightFootDY: 6, wholeDY: 4, wholeAngleDeg: 3.5),
+                ArticulatedKeyframe(headDX: 0, headDY: -1, headAngleDeg: 0.0, torsoDX: 0, torsoScaleX: 1.05, torsoScaleY: 0.94, leftFootDY: 0, rightFootDY: 0, wholeDY: 0, wholeAngleDeg: 0.0),
+                ArticulatedKeyframe(headDX: -4, headDY: 6, headAngleDeg: -8.5, torsoDX: -2, torsoScaleX: 0.96, torsoScaleY: 1.05, leftFootDY: 7, rightFootDY: 0, wholeDY: 6, wholeAngleDeg: -3.0),
+                ArticulatedKeyframe(headDX: 0, headDY: 0, headAngleDeg: 0.0, torsoDX: 0, torsoScaleX: 1.04, torsoScaleY: 0.95, leftFootDY: 0, rightFootDY: 0, wholeDY: 0, wholeAngleDeg: 0.0),
+                ArticulatedKeyframe(headDX: 4, headDY: 6, headAngleDeg: 8.5, torsoDX: 2, torsoScaleX: 0.96, torsoScaleY: 1.05, leftFootDY: 0, rightFootDY: 7, wholeDY: 6, wholeAngleDeg: 3.0),
+                ArticulatedKeyframe(headDX: 0, headDY: 0, headAngleDeg: 0.0, torsoDX: 0, torsoScaleX: 1.04, torsoScaleY: 0.95, leftFootDY: 0, rightFootDY: 0, wholeDY: 0, wholeAngleDeg: 0.0)
             ]
         ), to: targetDir.appendingPathComponent("dance.png", isDirectory: false))
 
         // 8. happy.png (6 frames: happy crescent eyes + rosy blush + bouncy wiggles)
-        try writePNG(makeAnimatedStrip(
-            sprite: happySprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        try writePNG(makeArticulatedStrip(
+            parts: happyParts,
+            blinkParts: blinkParts,
+            sourceFrames: [],
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.04, scaleY: 0.96, angleDeg: -3.0),
-                FrameTransform(dx: 0, dy: 9, scaleX: 0.96, scaleY: 1.05, angleDeg: 3.0),
-                FrameTransform(dx: 0, dy: 2, scaleX: 1.02, scaleY: 0.98, angleDeg: -2.0),
-                FrameTransform(dx: 0, dy: 10, scaleX: 0.96, scaleY: 1.05, angleDeg: 3.5),
-                FrameTransform(dx: 0, dy: 3, scaleX: 1.01, scaleY: 0.99, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: 0, scaleX: 1.03, scaleY: 0.97, angleDeg: -2.0)
+                ArticulatedKeyframe(headDY: 0, headAngleDeg: -4.5, torsoScaleX: 1.05, torsoScaleY: 0.95, leftFootDY: 0, rightFootDY: 0, wholeDY: 0),
+                ArticulatedKeyframe(headDY: 5, headAngleDeg: 4.5, torsoScaleX: 0.96, torsoScaleY: 1.05, leftFootDY: 4, rightFootDY: 4, wholeDY: 9),
+                ArticulatedKeyframe(headDY: 1, headAngleDeg: -3.0, torsoScaleX: 1.02, torsoScaleY: 0.98, leftFootDY: 0, rightFootDY: 0, wholeDY: 2),
+                ArticulatedKeyframe(headDY: 6, headAngleDeg: 5.0, torsoScaleX: 0.96, torsoScaleY: 1.05, leftFootDY: 5, rightFootDY: 5, wholeDY: 10),
+                ArticulatedKeyframe(headDY: 2, headAngleDeg: 0.0, torsoScaleX: 1.01, torsoScaleY: 0.99, leftFootDY: 0, rightFootDY: 0, wholeDY: 3),
+                ArticulatedKeyframe(headDY: 0, headAngleDeg: -3.0, torsoScaleX: 1.04, torsoScaleY: 0.96, leftFootDY: 0, rightFootDY: 0, wholeDY: 0)
             ]
         ), to: targetDir.appendingPathComponent("happy.png", isDirectory: false))
 
-        // 9. angry.png (6 frames: furrowed brows + puffed stomp shake)
-        try writePNG(makeAnimatedStrip(
-            sprite: angrySprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 9. angry.png (6 frames: furrowed brows + puffed fur + alternating foot stomps & shake)
+        try writePNG(makeArticulatedStrip(
+            parts: angryParts,
+            blinkParts: blinkParts,
+            sourceFrames: [],
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: -2, dy: 0, scaleX: 1.06, scaleY: 0.98, angleDeg: -3.0),
-                FrameTransform(dx: 2, dy: 3, scaleX: 1.05, scaleY: 1.00, angleDeg: 2.5),
-                FrameTransform(dx: -2, dy: -2, scaleX: 1.08, scaleY: 0.94, angleDeg: -2.5),
-                FrameTransform(dx: 2, dy: 1, scaleX: 1.05, scaleY: 0.99, angleDeg: 2.0),
-                FrameTransform(dx: -1, dy: -2, scaleX: 1.07, scaleY: 0.95, angleDeg: -2.0),
-                FrameTransform(dx: 1, dy: 0, scaleX: 1.05, scaleY: 0.98, angleDeg: 1.5)
+                ArticulatedKeyframe(headDX: -2, headDY: -1, headAngleDeg: -4.5, torsoScaleX: 1.07, torsoScaleY: 0.97, leftFootDY: 6, rightFootDY: 0, wholeDY: 0),
+                ArticulatedKeyframe(headDX: 2, headDY: 2, headAngleDeg: 3.5, torsoScaleX: 1.05, torsoScaleY: 1.00, leftFootDY: -2, rightFootDY: 0, wholeDY: 2),
+                ArticulatedKeyframe(headDX: -2, headDY: -2, headAngleDeg: -3.5, torsoScaleX: 1.09, torsoScaleY: 0.93, leftFootDY: 0, rightFootDY: 6, wholeDY: -2),
+                ArticulatedKeyframe(headDX: 2, headDY: 1, headAngleDeg: 3.0, torsoScaleX: 1.06, torsoScaleY: 0.98, leftFootDY: 0, rightFootDY: -2, wholeDY: 1),
+                ArticulatedKeyframe(headDX: -1, headDY: -2, headAngleDeg: -3.0, torsoScaleX: 1.08, torsoScaleY: 0.94, leftFootDY: 4, rightFootDY: 0, wholeDY: -2),
+                ArticulatedKeyframe(headDX: 1, headDY: 0, headAngleDeg: 2.0, torsoScaleX: 1.05, torsoScaleY: 0.98, leftFootDY: 0, rightFootDY: 0, wholeDY: 0)
             ]
         ), to: targetDir.appendingPathComponent("angry.png", isDirectory: false))
 
-        // 10. alert.png (4 frames: crisp upright perked pop)
-        try writePNG(makeAnimatedStrip(
-            sprite: processedSprite, frameSize: frameSize, innerSize: innerSize, interpolation: interpolation,
+        // 10. alert.png (4 frames: crisp upright perked ears/head pop)
+        try writePNG(makeArticulatedStrip(
+            parts: baseParts,
+            blinkParts: blinkParts,
+            sourceFrames: [],
+            frameSize: frameSize,
+            innerSize: innerSize,
+            interpolation: interpolation,
             keyframes: [
-                FrameTransform(dx: 0, dy: 8, scaleX: 0.95, scaleY: 1.07, angleDeg: 0.0),
-                FrameTransform(dx: 0, dy: 4, scaleX: 0.97, scaleY: 1.04, angleDeg: -1.0),
-                FrameTransform(dx: 0, dy: 6, scaleX: 0.96, scaleY: 1.05, angleDeg: 1.0),
-                FrameTransform(dx: 0, dy: 4, scaleX: 0.98, scaleY: 1.03, angleDeg: 0.0)
+                ArticulatedKeyframe(headDY: 5, headAngleDeg: 0.0, torsoScaleX: 0.95, torsoScaleY: 1.07, wholeDY: 8),
+                ArticulatedKeyframe(headDY: 2, headAngleDeg: -2.0, torsoScaleX: 0.97, torsoScaleY: 1.04, wholeDY: 4),
+                ArticulatedKeyframe(headDY: 4, headAngleDeg: 2.0, torsoScaleX: 0.96, torsoScaleY: 1.05, wholeDY: 6),
+                ArticulatedKeyframe(headDY: 2, headAngleDeg: 0.0, torsoScaleX: 0.98, torsoScaleY: 1.03, wholeDY: 4)
             ]
         ), to: targetDir.appendingPathComponent("alert.png", isDirectory: false))
 
         let animations: [PetState: SkinAnimationSpec] = [
-            .idle: SkinAnimationSpec(file: "idle.png", frames: 6),
+            .idle: SkinAnimationSpec(file: "idle.png", frames: 8),
             .walk: SkinAnimationSpec(file: "walk.png", frames: 6, effects: ["dust"]),
             .chase: SkinAnimationSpec(file: "chase.png", frames: 8, effects: ["dust", "speedLines"]),
             .jump: SkinAnimationSpec(file: "jump.png", frames: 8, effects: ["dust", "motionTrail"]),
@@ -255,7 +338,16 @@ public final class CustomImageSkinImporter: Sendable {
 
     // MARK: - Background Removal & Trimming
 
-    private func prepareSpriteImage(from rawImage: CGImage, removeUniformBackground: Bool) throws -> CGImage {
+    private struct PreparedSprite {
+        let image: CGImage
+        let cropRect: CGRect?
+    }
+
+    private func prepareSpriteImageAndCrop(
+        from rawImage: CGImage,
+        removeUniformBackground: Bool,
+        forcedCropRect: CGRect? = nil
+    ) throws -> PreparedSprite {
         let w = rawImage.width
         let h = rawImage.height
         let bytesPerRow = w * 4
@@ -293,7 +385,16 @@ public final class CustomImageSkinImporter: Sendable {
 
         let alreadyHasTransparency = Double(transparentCount) / Double(w * h) > 0.01
         if removeUniformBackground && !alreadyHasTransparency {
-            removeEdgeConnectedBackground(buffer: &buffer, width: w, height: h)
+            let floodResult = removeEdgeConnectedBackground(buffer: &buffer, width: w, height: h)
+            if !floodResult.matchedUniformBorder || floodResult.clearedRatio < 0.08 {
+                if #available(macOS 14.0, *),
+                   let segmented = segmentForegroundWithVision(rawImage),
+                   let segDecoded = decodeStraightRGBA(segmented),
+                   segDecoded.width == w,
+                   segDecoded.height == h {
+                    buffer = segDecoded.buffer
+                }
+            }
         }
 
         var minX = w, minY = h, maxX = -1, maxY = -1
@@ -332,20 +433,48 @@ public final class CustomImageSkinImporter: Sendable {
             throw CustomImageImportError.encodingFailed
         }
 
+        if let forcedCropRect,
+           let cropped = fullOut.cropping(to: forcedCropRect) {
+            return PreparedSprite(image: cropped, cropRect: forcedCropRect)
+        }
+
         if maxX >= minX && maxY >= minY {
             let cropW = maxX - minX + 1
             let cropH = maxY - minY + 1
             if cropW >= 8 && cropH >= 8 {
                 let cropRect = CGRect(x: minX, y: minY, width: cropW, height: cropH)
                 if let cropped = fullOut.cropping(to: cropRect) {
-                    return cropped
+                    return PreparedSprite(image: cropped, cropRect: cropRect)
                 }
             }
         }
-        return fullOut
+        return PreparedSprite(image: fullOut, cropRect: nil)
     }
 
-    private func removeEdgeConnectedBackground(buffer: inout [UInt8], width w: Int, height h: Int) {
+    @available(macOS 14.0, *)
+    private func segmentForegroundWithVision(_ cgImage: CGImage) -> CGImage? {
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+            guard let observation = request.results?.first,
+                  !observation.allInstances.isEmpty else {
+                return nil
+            }
+            let maskedBuffer = try observation.generateMaskedImage(
+                ofInstances: observation.allInstances,
+                from: handler,
+                croppedToInstancesExtent: false
+            )
+            let ciImage = CIImage(cvPixelBuffer: maskedBuffer)
+            let ciContext = CIContext(options: nil)
+            return ciContext.createCGImage(ciImage, from: ciImage.extent)
+        } catch {
+            return nil
+        }
+    }
+
+    private func removeEdgeConnectedBackground(buffer: inout [UInt8], width w: Int, height h: Int) -> (matchedUniformBorder: Bool, clearedRatio: Double) {
         func rgb(at index: Int) -> (Int, Int, Int) {
             let i = index * 4
             return (Int(buffer[i]), Int(buffer[i + 1]), Int(buffer[i + 2]))
@@ -379,7 +508,7 @@ public final class CustomImageSkinImporter: Sendable {
             if colorDistance(rgb(at: y * w + (w - 1))) <= 34 { perimeterMatch += 1 }
         }
         guard perimeterCount > 0, Double(perimeterMatch) / Double(perimeterCount) >= 0.80 else {
-            return
+            return (false, 0.0)
         }
 
         let total = w * h
@@ -441,6 +570,8 @@ public final class CustomImageSkinImporter: Sendable {
         for (idx, newAlpha) in fringeUpdates {
             buffer[idx * 4 + 3] = newAlpha
         }
+
+        return (true, Double(head) / Double(max(1, total)))
     }
 
     // MARK: - Facial Micro-Expressions & Desk Prop
@@ -745,22 +876,103 @@ public final class CustomImageSkinImporter: Sendable {
         return encodePremultipliedCGImage(buffer: &decoded.buffer, width: w, height: h) ?? sprite
     }
 
-    // MARK: - Strip Generation
+    // MARK: - Articulated Body-Part Strip Generation
 
-    private struct FrameTransform {
-        let dx: Double
-        let dy: Double
-        let scaleX: Double
-        let scaleY: Double
-        let angleDeg: Double
+    private struct ArticulatedParts {
+        let full: CGImage
+        let head: CGImage
+        let torso: CGImage
+        let leftFoot: CGImage
+        let rightFoot: CGImage
     }
 
-    private func makeAnimatedStrip(
-        sprite: CGImage,
+    private struct ArticulatedKeyframe {
+        var headDX: Double = 0
+        var headDY: Double = 0
+        var headAngleDeg: Double = 0
+        var torsoDX: Double = 0
+        var torsoDY: Double = 0
+        var torsoScaleX: Double = 1.0
+        var torsoScaleY: Double = 1.0
+        var leftFootDX: Double = 0
+        var leftFootDY: Double = 0
+        var rightFootDX: Double = 0
+        var rightFootDY: Double = 0
+        var useBlinkEyes: Bool = false
+        var wholeScaleX: Double = 1.0
+        var wholeScaleY: Double = 1.0
+        var wholeDY: Double = 0
+        var wholeAngleDeg: Double = 0
+    }
+
+    private func smoothRamp(_ value: Double, edge0: Double, edge1: Double) -> Double {
+        let t = max(0.0, min(1.0, (value - edge0) / max(0.0001, edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    private func buildArticulatedParts(from sprite: CGImage) -> ArticulatedParts {
+        guard let decoded = decodeStraightRGBA(sprite) else {
+            return ArticulatedParts(full: sprite, head: sprite, torso: sprite, leftFoot: sprite, rightFoot: sprite)
+        }
+        let w = decoded.width
+        let h = decoded.height
+        let byteCount = w * h * 4
+
+        var headBuf = [UInt8](repeating: 0, count: byteCount)
+        var torsoBuf = [UInt8](repeating: 0, count: byteCount)
+        var leftFootBuf = [UInt8](repeating: 0, count: byteCount)
+        var rightFootBuf = [UInt8](repeating: 0, count: byteCount)
+
+        for y in 0..<h {
+            let yn = Double(y) / Double(max(1, h - 1))
+            // Soft vertical partition: Head (0..0.46), Torso (0.44..0.72), Feet (0.70..1.0)
+            let wHead = 1.0 - smoothRamp(yn, edge0: 0.41, edge1: 0.51)
+            let wFeet = smoothRamp(yn, edge0: 0.65, edge1: 0.75)
+            let wTorso = max(0.0, 1.0 - wHead - wFeet)
+
+            for x in 0..<w {
+                let idx = (y * w + x) * 4
+                let a = Double(decoded.buffer[idx + 3])
+                guard a > 0 else { continue }
+                let r = decoded.buffer[idx]
+                let g = decoded.buffer[idx + 1]
+                let b = decoded.buffer[idx + 2]
+
+                let xn = Double(x) / Double(max(1, w - 1))
+                let rightWeight = smoothRamp(xn, edge0: 0.45, edge1: 0.55)
+                let leftWeight = 1.0 - rightWeight
+
+                func writePart(_ buf: inout [UInt8], weight: Double) {
+                    guard weight > 0.002 else { return }
+                    buf[idx] = r
+                    buf[idx + 1] = g
+                    buf[idx + 2] = b
+                    buf[idx + 3] = UInt8(max(0, min(255, Int((a * weight).rounded()))))
+                }
+
+                writePart(&headBuf, weight: wHead)
+                writePart(&torsoBuf, weight: wTorso)
+                writePart(&leftFootBuf, weight: wFeet * leftWeight)
+                writePart(&rightFootBuf, weight: wFeet * rightWeight)
+            }
+        }
+
+        let headImg = encodePremultipliedCGImage(buffer: &headBuf, width: w, height: h) ?? sprite
+        let torsoImg = encodePremultipliedCGImage(buffer: &torsoBuf, width: w, height: h) ?? sprite
+        let leftImg = encodePremultipliedCGImage(buffer: &leftFootBuf, width: w, height: h) ?? sprite
+        let rightImg = encodePremultipliedCGImage(buffer: &rightFootBuf, width: w, height: h) ?? sprite
+
+        return ArticulatedParts(full: sprite, head: headImg, torso: torsoImg, leftFoot: leftImg, rightFoot: rightImg)
+    }
+
+    private func makeArticulatedStrip(
+        parts: ArticulatedParts,
+        blinkParts: ArticulatedParts,
+        sourceFrames: [CGImage],
         frameSize: (width: Int, height: Int),
         innerSize: CGSize,
         interpolation: CGInterpolationQuality,
-        keyframes: [FrameTransform]
+        keyframes: [ArticulatedKeyframe]
     ) throws -> CGImage {
         let frameWidth = frameSize.width
         let frameHeight = frameSize.height
@@ -784,23 +996,55 @@ public final class CustomImageSkinImporter: Sendable {
         context.clear(CGRect(x: 0, y: 0, width: stripWidth, height: frameHeight))
 
         let motionScale = Double(frameHeight) / 160.0
+        let drawOrigin = CGPoint(x: -innerSize.width * 0.5, y: 0)
+        let drawRect = CGRect(origin: drawOrigin, size: innerSize)
+
         for (index, kf) in keyframes.enumerated() {
             context.saveGState()
             let frameOriginX = Double(index * frameWidth)
-            let anchorX = frameOriginX + Double(frameWidth) * 0.5 + kf.dx * motionScale
-            let anchorY = Double(frameHeight) * 0.10 + kf.dy * motionScale
+            let baseX = frameOriginX + Double(frameWidth) * 0.5
+            let baseY = Double(frameHeight) * 0.10 + kf.wholeDY * motionScale
 
-            context.translateBy(x: anchorX, y: anchorY)
-            context.rotate(by: kf.angleDeg * .pi / 180.0)
-            context.scaleBy(x: kf.scaleX, y: kf.scaleY)
+            context.translateBy(x: baseX, y: baseY)
+            context.rotate(by: kf.wholeAngleDeg * .pi / 180.0)
+            context.scaleBy(x: kf.wholeScaleX, y: kf.wholeScaleY)
 
-            let drawRect = CGRect(
-                x: -innerSize.width * 0.5,
-                y: 0,
-                width: innerSize.width,
-                height: innerSize.height
-            )
-            context.draw(sprite, in: drawRect)
+            if sourceFrames.count >= 2 {
+                let frameSprite = sourceFrames[index % sourceFrames.count]
+                context.draw(frameSprite, in: drawRect)
+                context.restoreGState()
+                continue
+            }
+
+            let activeHead = kf.useBlinkEyes ? blinkParts.head : parts.head
+
+            // 1. Left & right planted/stepping feet
+            for (footImage, fdx, fdy, pivotX) in [
+                (parts.leftFoot, kf.leftFootDX, kf.leftFootDY, -innerSize.width * 0.22),
+                (parts.rightFoot, kf.rightFootDX, kf.rightFootDY, innerSize.width * 0.22)
+            ] {
+                context.saveGState()
+                context.translateBy(x: pivotX + fdx * motionScale, y: fdy * motionScale)
+                context.draw(footImage, in: CGRect(x: drawOrigin.x - pivotX, y: 0, width: innerSize.width, height: innerSize.height))
+                context.restoreGState()
+            }
+
+            // 2. Breathing torso scaled around waist pivot
+            context.saveGState()
+            let waistY = innerSize.height * 0.34
+            context.translateBy(x: kf.torsoDX * motionScale, y: waistY + kf.torsoDY * motionScale)
+            context.scaleBy(x: kf.torsoScaleX, y: kf.torsoScaleY)
+            context.draw(parts.torso, in: CGRect(x: drawOrigin.x, y: -waistY, width: innerSize.width, height: innerSize.height))
+            context.restoreGState()
+
+            // 3. Head/ears nodding & tilting around neck pivot
+            context.saveGState()
+            let neckY = innerSize.height * 0.50
+            context.translateBy(x: kf.headDX * motionScale, y: neckY + kf.headDY * motionScale)
+            context.rotate(by: kf.headAngleDeg * .pi / 180.0)
+            context.draw(activeHead, in: CGRect(x: drawOrigin.x, y: -neckY, width: innerSize.width, height: innerSize.height))
+            context.restoreGState()
+
             context.restoreGState()
         }
 

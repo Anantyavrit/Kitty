@@ -387,7 +387,7 @@ struct Phase1PanelAndAnimatorTests {
         #expect(!descriptor.isBuiltIn)
 
         let loaded = try loader.loadSkin(at: descriptor.folderURL, id: descriptor.id, isBuiltIn: false)
-        #expect(loaded.animations[.idle]?.frames.count == 6)
+        #expect(loaded.animations[.idle]?.frames.count == 8)
         #expect(loaded.animations[.sleep]?.frames.count == 6)
         for state in PetState.allCases {
             #expect(loaded.resolvedAnimation(for: state).animation.frames.isEmpty == false)
