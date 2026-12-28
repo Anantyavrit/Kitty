@@ -220,8 +220,9 @@ cd /Users/anantyavrit/Kitty
 ./scripts/build_app.sh debug
 ./scripts/build_app.sh release
 
-# 3. Relaunch Kitty.app after rebuilding
-pkill -x Kitty || true
+# 3. Relaunch Kitty.app cleanly after rebuilding (avoid pkill, which triggers Safe-Start recovery)
+osascript -e 'tell application id "dev.kitty.desktoppet" to quit' || true
+sleep 1
 open /Users/anantyavrit/Kitty/build/Kitty.app
 
 # 4. Push changes to GitHub
