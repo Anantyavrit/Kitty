@@ -62,6 +62,7 @@ public struct KittyMenuContext {
     public let includeKittyInScreenshots: Bool
     public let shortcuts: [KittyShortcut]
     public let typingReactionsEnabled: Bool
+    public let isTypingMonitorActive: Bool
     public let musicReactionsEnabled: Bool
     public let isSoundMuted: Bool
     public let launchAtLoginEnabled: Bool
@@ -91,6 +92,7 @@ public struct KittyMenuContext {
         includeKittyInScreenshots: Bool,
         shortcuts: [KittyShortcut],
         typingReactionsEnabled: Bool,
+        isTypingMonitorActive: Bool = true,
         musicReactionsEnabled: Bool,
         isSoundMuted: Bool,
         launchAtLoginEnabled: Bool,
@@ -119,6 +121,7 @@ public struct KittyMenuContext {
         self.includeKittyInScreenshots = includeKittyInScreenshots
         self.shortcuts = shortcuts
         self.typingReactionsEnabled = typingReactionsEnabled
+        self.isTypingMonitorActive = isTypingMonitorActive
         self.musicReactionsEnabled = musicReactionsEnabled
         self.isSoundMuted = isSoundMuted
         self.launchAtLoginEnabled = launchAtLoginEnabled
@@ -464,8 +467,11 @@ public final class KittyMenuBuilder: NSObject {
     private func buildSensesAndSoundSubmenuItem(context: KittyMenuContext) -> NSMenuItem {
         let submenu = NSMenu()
 
+        let typingTitle = (context.typingReactionsEnabled && !context.isTypingMonitorActive)
+            ? "Typing Reactions (Needs Input Monitoring)"
+            : "Typing Reactions"
         let typingItem = NSMenuItem(
-            title: "Typing Reactions",
+            title: typingTitle,
             action: #selector(handleToggleTypingReactions),
             keyEquivalent: ""
         )

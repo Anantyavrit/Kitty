@@ -853,8 +853,12 @@ public struct ToolsAndSettingsView: View {
                         Text(diag)
                             .font(.caption)
                             .foregroundStyle(.red)
+                    } else if model.typingReactionsEnabled && !model.typingMonitor.isRunning {
+                        Text("Waiting for macOS Input Monitoring permission. Toggle Kitty off and back on in System Settings → Input Monitoring, then reopen Kitty.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
-                    if model.permissions.inputMonitoringStatus == .denied {
+                    if model.permissions.inputMonitoringStatus != .granted || (model.typingReactionsEnabled && !model.typingMonitor.isRunning) {
                         Button("Open Input Monitoring Settings…") {
                             model.permissions.openSystemSettingsInputMonitoring()
                         }

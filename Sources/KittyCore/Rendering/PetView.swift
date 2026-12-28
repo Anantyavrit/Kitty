@@ -208,11 +208,11 @@ public struct PetView: View {
 
         case .work:
             let tap = abs(sin(t * 10.5))
-            let tapBob = tap * 1.8
-            let lean = 1.8 + sin(t * 1.8) * 0.9
+            let tapBob = tap * 3.4
+            let lean = 2.6 + sin(t * 2.2) * 1.6
             return MicroTransform(
-                scaleX: 1.0 + tap * 0.015,
-                scaleY: 1.0 - tap * 0.015,
+                scaleX: 1.0 + tap * 0.028,
+                scaleY: 1.0 - tap * 0.028,
                 offsetX: 0,
                 offsetY: tapBob,
                 angleDeg: lean

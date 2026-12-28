@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Observation
@@ -14,6 +15,8 @@ public final class TypingActivityMonitor {
     private var eventTap: CFMachPort?
     @ObservationIgnored
     private var runLoopSource: CFRunLoopSource?
+    @ObservationIgnored
+    private var globalKeyMonitor: Any?
     @ObservationIgnored
     private var lastSignalTimestamp: Date = .distantPast
 
@@ -74,7 +77,18 @@ public final class TypingActivityMonitor {
             },
             userInfo: userInfo
         ) else {
-            lastDiagnosticMessage = "Could not create passive keyboard activity tap. Typing reactions are disabled."
+            // Fallback to passive NSEvent global keyDown monitor when Input Monitoring is authorized.
+            let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.emitThrottledTypingSignal()
+                }
+            }
+            if let globalMonitor {
+                globalKeyMonitor = globalMonitor
+                isRunning = true
+                return true
+            }
+            lastDiagnosticMessage = "Could not create passive keyboard activity monitor. Typing reactions are disabled."
             isRunning = false
             return false
         }
@@ -99,11 +113,15 @@ public final class TypingActivityMonitor {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
             runLoopSource = nil
         }
+        if let globalMonitor = globalKeyMonitor {
+            NSEvent.removeMonitor(globalMonitor)
+            globalKeyMonitor = nil
+        }
         isRunning = false
     }
 
     public var hasActiveEventTap: Bool {
-        eventTap != nil
+        eventTap != nil || globalKeyMonitor != nil
     }
 
     private func reenableTapIfRunning() {

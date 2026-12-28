@@ -762,6 +762,7 @@ public final class KittyAppDelegate: NSObject, NSApplicationDelegate, KittyMenuA
             includeKittyInScreenshots: screenshotService?.includeKittyInScreenshots ?? false,
             shortcuts: shortcutService?.shortcuts ?? [],
             typingReactionsEnabled: preferences.typingReactionsEnabled,
+            isTypingMonitorActive: typingMonitor?.isRunning ?? false,
             musicReactionsEnabled: preferences.musicReactionsEnabled,
             isSoundMuted: preferences.isSoundMuted,
             launchAtLoginEnabled: launchAtLoginService?.isDesiredEnabled ?? false,
