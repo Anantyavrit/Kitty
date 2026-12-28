@@ -521,10 +521,15 @@ struct Phase2AutonomousMoodTests {
         let clock = TestClock()
         let engine = MoodDecisionEngine(clock: clock, randomSource: SeededRandomSource(seed: 44))
 
+        var playedSounds: [KittySoundEffect] = []
+        engine.onSoundRequested = { playedSounds.append($0) }
+
         let startHappiness = engine.personality.happiness
         engine.triggerUserClickReaction()
+        _ = engine.tick(petCenter: CGPoint(x: 100, y: 100), cursorLocation: CGPoint(x: 100, y: 100))
         #expect(engine.personality.happiness > startHappiness)
         #expect(engine.currentState != .angry)
+        #expect(playedSounds.first == .meow)
 
         // 12 rapid pokes inside 3 seconds trigger frustration anger.
         for _ in 0..<12 {

@@ -484,7 +484,7 @@ public final class MoodDecisionEngine {
                 priority: .directUserInteraction,
                 duration: 2.0,
                 canBeInterrupted: true,
-                soundEffect: .happy,
+                soundEffect: .meow,
                 movementTarget: .none,
                 effects: [.hearts, .sparkles],
                 createdAt: now
@@ -534,7 +534,7 @@ public final class MoodDecisionEngine {
             priority: .directUserInteraction,
             duration: 2.4,
             canBeInterrupted: true,
-            soundEffect: .happy,
+            soundEffect: .meow,
             movementTarget: .none,
             effects: useJump ? [.dust, .motionTrail, .hearts] : [.hearts, .sparkles],
             createdAt: now
