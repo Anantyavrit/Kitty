@@ -24,6 +24,7 @@ public protocol KittyMenuActions: AnyObject {
     func runShortcut(id: UUID)
     func toggleTypingReactions()
     func toggleMusicReactions()
+    func kittyChill()
     func toggleSoundMuted()
     func toggleLaunchAtLogin()
     func prepareForExamOrInterview()
@@ -172,7 +173,9 @@ public final class KittyMenuBuilder: NSObject {
 
         menu.addItem(.separator())
 
-        // Autonomous behavior controls (no manual mood selector in release builds)
+        // 1. Behavior controls (no manual mood selector in release builds)
+        addSectionHeader("Behavior", to: menu)
+
         let autonomousItem = NSMenuItem(
             title: context.isAutonomousEnabled ? "Autonomous Behavior: On" : "Autonomous Behavior: Off",
             action: #selector(handleToggleAutonomous),
@@ -215,7 +218,27 @@ public final class KittyMenuBuilder: NSObject {
 
         menu.addItem(.separator())
 
-        // Phase 3 Tools
+        // 2. Functions (tools & active actions sorted alphabetically)
+        addSectionHeader("Functions", to: menu)
+
+        let kittyChillItem = NSMenuItem(
+            title: "Kitty Chill (Open Music & Dance)",
+            action: #selector(handleKittyChill),
+            keyEquivalent: ""
+        )
+        kittyChillItem.target = self
+        kittyChillItem.toolTip = "Opens Apple Music and enables automatic dance reactions when playing."
+        menu.addItem(kittyChillItem)
+
+        let clipTitle = context.isClipboardPaused
+            ? "Clipboard History (Paused)…"
+            : "Clipboard History (\(context.clipboardItemCount))…"
+        let clipItem = NSMenuItem(title: clipTitle, action: #selector(handleOpenClipboard), keyEquivalent: "")
+        clipItem.target = self
+        menu.addItem(clipItem)
+
+        menu.addItem(buildFocusTimerSubmenuItem(context: context))
+
         let holdClipboardItem = NSMenuItem(
             title: "Hold Files from Clipboard",
             action: #selector(handleHoldFromClipboard),
@@ -241,17 +264,6 @@ public final class KittyMenuBuilder: NSObject {
             menu.addItem(copyHeldItem)
         }
 
-        let clipTitle = context.isClipboardPaused
-            ? "Clipboard History (Paused)…"
-            : "Clipboard History (\(context.clipboardItemCount))…"
-        let clipItem = NSMenuItem(title: clipTitle, action: #selector(handleOpenClipboard), keyEquivalent: "")
-        clipItem.target = self
-        menu.addItem(clipItem)
-
-        menu.addItem(buildFocusTimerSubmenuItem(context: context))
-        menu.addItem(buildScreenshotsSubmenuItem(context: context))
-        menu.addItem(buildShortcutsSubmenuItem(context: context))
-
         let reminderTitle = context.reminderCount > 0
             ? "Reminders (\(context.reminderCount))…"
             : "Reminders…"
@@ -259,31 +271,17 @@ public final class KittyMenuBuilder: NSObject {
         remindersItem.target = self
         menu.addItem(remindersItem)
 
-        menu.addItem(buildSensesAndSoundSubmenuItem(context: context))
+        menu.addItem(buildScreenshotsSubmenuItem(context: context))
+        menu.addItem(buildShortcutsSubmenuItem(context: context))
 
         menu.addItem(.separator())
 
-        let visibilityItem = NSMenuItem(
-            title: context.isPetHidden ? "Show Kitty" : "Hide Kitty",
-            action: #selector(handleToggleVisibility),
-            keyEquivalent: ""
-        )
-        visibilityItem.target = self
-        visibilityItem.toolTip = "Temporary hiding only. Not exam-safe."
-        menu.addItem(visibilityItem)
+        // 3. Settings (appearance, senses/sound, login & privacy together)
+        addSectionHeader("Settings", to: menu)
 
-        let resetPosItem = NSMenuItem(
-            title: "Reset Position",
-            action: #selector(handleResetPosition),
-            keyEquivalent: ""
-        )
-        resetPosItem.target = self
-        menu.addItem(resetPosItem)
-
+        menu.addItem(buildSensesAndSoundSubmenuItem(context: context))
         menu.addItem(buildSizeSubmenuItem(currentSize: context.currentDisplaySize))
         menu.addItem(buildSkinSubmenuItem(context: context))
-
-        menu.addItem(.separator())
 
         let launchAtLoginItem = NSMenuItem(
             title: "Launch Kitty at Login",
@@ -302,6 +300,28 @@ public final class KittyMenuBuilder: NSObject {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        menu.addItem(.separator())
+
+        // 4. Window & Safety
+        addSectionHeader("Window & Safety", to: menu)
+
+        let visibilityItem = NSMenuItem(
+            title: context.isPetHidden ? "Show Kitty" : "Hide Kitty",
+            action: #selector(handleToggleVisibility),
+            keyEquivalent: ""
+        )
+        visibilityItem.target = self
+        visibilityItem.toolTip = "Temporary hiding only. Not exam-safe."
+        menu.addItem(visibilityItem)
+
+        let resetPosItem = NSMenuItem(
+            title: "Reset Position",
+            action: #selector(handleResetPosition),
+            keyEquivalent: ""
+        )
+        resetPosItem.target = self
+        menu.addItem(resetPosItem)
+
         let examItem = NSMenuItem(
             title: "Prepare for Exam / Interview…",
             action: #selector(handlePrepareForExam),
@@ -319,6 +339,16 @@ public final class KittyMenuBuilder: NSObject {
         menu.addItem(quitItem)
 
         return menu
+    }
+
+    private func addSectionHeader(_ title: String, to menu: NSMenu) {
+        if #available(macOS 14.0, *) {
+            menu.addItem(.sectionHeader(title: title))
+        } else {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
     }
 
     private func buildFocusTimerSubmenuItem(context: KittyMenuContext) -> NSMenuItem {
@@ -407,7 +437,10 @@ public final class KittyMenuBuilder: NSObject {
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
         } else {
-            for shortcut in context.shortcuts {
+            let sortedShortcuts = context.shortcuts.sorted {
+                $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+            for shortcut in sortedShortcuts {
                 let item = NSMenuItem(
                     title: "\(shortcut.title) (\(shortcut.kind.kindLabel))",
                     action: #selector(handleRunShortcut(_:)),
@@ -625,6 +658,7 @@ public final class KittyMenuBuilder: NSObject {
 
     @objc private func handleToggleTypingReactions() { actions?.toggleTypingReactions() }
     @objc private func handleToggleMusicReactions() { actions?.toggleMusicReactions() }
+    @objc private func handleKittyChill() { actions?.kittyChill() }
     @objc private func handleToggleSoundMuted() { actions?.toggleSoundMuted() }
     @objc private func handleToggleLaunchAtLogin() { actions?.toggleLaunchAtLogin() }
     @objc private func handlePrepareForExam() { actions?.prepareForExamOrInterview() }

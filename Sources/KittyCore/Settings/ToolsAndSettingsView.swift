@@ -77,6 +77,7 @@ public final class ToolsViewModel {
     public var onIncludeKittyInScreenshotsChanged: (Bool) -> Void
     public var onTypingReactionsChanged: (Bool) -> Void
     public var onMusicReactionsChanged: (Bool) -> Void
+    public var onKittyChill: () -> Void
     public var onSoundMutedChanged: (Bool) -> Void
     public var onRestoreFromSafeStart: () -> Void
     public var onPrepareForExam: () -> Void
@@ -105,6 +106,7 @@ public final class ToolsViewModel {
         onIncludeKittyInScreenshotsChanged: @escaping (Bool) -> Void,
         onTypingReactionsChanged: @escaping (Bool) -> Void,
         onMusicReactionsChanged: @escaping (Bool) -> Void,
+        onKittyChill: @escaping () -> Void = {},
         onSoundMutedChanged: @escaping (Bool) -> Void,
         onRestoreFromSafeStart: @escaping () -> Void,
         onPrepareForExam: @escaping () -> Void
@@ -132,6 +134,7 @@ public final class ToolsViewModel {
         self.onIncludeKittyInScreenshotsChanged = onIncludeKittyInScreenshotsChanged
         self.onTypingReactionsChanged = onTypingReactionsChanged
         self.onMusicReactionsChanged = onMusicReactionsChanged
+        self.onKittyChill = onKittyChill
         self.onSoundMutedChanged = onSoundMutedChanged
         self.onRestoreFromSafeStart = onRestoreFromSafeStart
         self.onPrepareForExam = onPrepareForExam
@@ -147,9 +150,19 @@ public struct ToolsAndSettingsView: View {
 
     public var body: some View {
         NavigationSplitView {
-            List(ToolsTab.allCases, selection: $model.selectedTab) { tab in
-                Label(tab.rawValue, systemImage: tab.systemImage)
-                    .tag(tab)
+            List(selection: $model.selectedTab) {
+                Section("Functions") {
+                    ForEach([ToolsTab.holdTray, .clipboard, .focusTimer, .reminders, .screenshots, .shortcuts]) { tab in
+                        Label(tab.rawValue, systemImage: tab.systemImage)
+                            .tag(tab)
+                    }
+                }
+                Section("Settings") {
+                    ForEach([ToolsTab.sensesAndSound, .privacy]) { tab in
+                        Label(tab.rawValue, systemImage: tab.systemImage)
+                            .tag(tab)
+                    }
+                }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 170, ideal: 185, max: 210)
@@ -863,9 +876,13 @@ public struct ToolsAndSettingsView: View {
                             }
                         )
                     )
-                    Text("Reads only play/pause state when Music is running. Never reads song titles, artists, or listening history.")
+                    Text("Reads only play/pause state when Music is running. Never reads song titles, artists, or listening history, and never launches Music automatically.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Button("Kitty Chill (Open Apple Music & Dance)") {
+                        model.musicReactionsEnabled = true
+                        model.onKittyChill()
+                    }
                     Text("Music Automation Status: \(model.permissions.musicAutomationStatus.rawValue)")
                         .font(.caption)
                         .foregroundStyle(.secondary)

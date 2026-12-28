@@ -398,6 +398,9 @@ public final class KittyAppDelegate: NSObject, NSApplicationDelegate, KittyMenuA
             onMusicReactionsChanged: { [weak self] enabled in
                 self?.setMusicReactionsEnabled(enabled)
             },
+            onKittyChill: { [weak self] in
+                self?.kittyChill()
+            },
             onSoundMutedChanged: { [weak self] muted in
                 self?.setSoundMuted(muted)
             },
@@ -478,6 +481,33 @@ public final class KittyAppDelegate: NSObject, NSApplicationDelegate, KittyMenuA
 
     public func toggleMusicReactions() {
         setMusicReactionsEnabled(!preferences.musicReactionsEnabled)
+    }
+
+    public func kittyChill() {
+        if !preferences.musicReactionsEnabled || !(musicMonitor?.isRunning ?? false) {
+            setMusicReactionsEnabled(true)
+        }
+
+        guard let musicURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music") else {
+            showLocalErrorAlert(
+                title: "Apple Music Not Found",
+                message: "Could not locate Apple Music on this Mac."
+            )
+            return
+        }
+
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: musicURL, configuration: config) { [weak self] _, error in
+            if let error {
+                Task { @MainActor [weak self] in
+                    self?.showLocalErrorAlert(
+                        title: "Could Not Open Apple Music",
+                        message: error.localizedDescription
+                    )
+                }
+            }
+        }
     }
 
     public func toggleSoundMuted() {
